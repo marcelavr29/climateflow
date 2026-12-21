@@ -241,6 +241,12 @@ Nu se întrerupe nimic: salvarea programului nu mai reîncarcă integrarea. Orel
 preluate la următorul minut; comenzile se retrimit doar dacă ai schimbat ținta
 evenimentului în curs.
 
+**Am înlocuit termostatul / un aer condiționat / senzorul — ce fac?**
+Aparatul nou apare în Home Assistant cu alte entități, iar ClimateFlow rămâne legat de cele
+vechi. Pe Acasă și în Setări → „Senzori și aparate” apare un avertisment cu entitățile care
+nu mai există, iar în liste ele rămân selectate și marcate cu ⚠. Alege înlocuitorul la
+fiecare și apasă Salvează. Până atunci nimic nu se schimbă de la sine.
+
 **Cum adaug o nuntă?**
 Tab-ul Program → „Evenimente unice" → completezi data/ora/ținta → Salvează. Sau
 serviciul `climateflow.add_one_off` dintr-o automatizare.

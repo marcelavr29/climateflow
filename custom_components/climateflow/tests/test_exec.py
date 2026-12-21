@@ -436,8 +436,10 @@ def test_event_entry_caps_fan_and_learns():
         assert c._rates[MODE_HEAT_BOILER]["b3"] == 1.5
         assert c._records[-1]["on_time"] is True
 
-        # Statisticile agregate pentru panou.
-        stats = c.history()["stats"]
+        # Statisticile agregate pentru panou. `history()` numără ultimele 30 de zile după
+        # ceasul real, deci îl ținem la data testului.
+        with frozen_now(_at(18, 0)):
+            stats = c.history()["stats"]
         assert stats["total_samples"] == 1
         assert stats["events_30d"] == 1
         assert stats["avg_lead"] == 120.0

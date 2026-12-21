@@ -100,6 +100,7 @@ class ClimateFlowPanel extends HTMLElement {
     this._error = null;
     this._sheet = null;     // {eventId} sau {new: {day, hour}} — editorul modal
     this._learnData = null;
+    this._generalDraft = null;  // alegeri nesalvate din Setări → „Senzori și aparate”
   }
 
   set hass(hass) {
@@ -145,11 +146,42 @@ class ClimateFlowPanel extends HTMLElement {
         if (!silent) this._dirty = false;
       }
       this._error = null;
+      // O redesenare peste un câmp activ din Setări ar închide lista deschisă sau ar
+      // șterge ce se tastează; datele noi apar la următoarea redesenare.
+      if (silent && this._editingSettings()) return;
       this._render();
     } catch (e) {
       this._error = (e && e.message) || "Eroare";
       this._render();
     }
+  }
+
+  _editingSettings() {
+    if (this._tab !== "setari") return false;
+    const el = this.shadowRoot.activeElement;
+    return !!el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type === "number"));
+  }
+
+  // Referințele din „Senzori și aparate” care nu mai există în Home Assistant
+  // (aparat înlocuit, entitate ștearsă sau redenumită).
+  _missingRefs(g) {
+    const states = (this._hass && this._hass.states) || {};
+    const notify = ((this._hass && this._hass.services) || {}).notify || {};
+    const out = [];
+    const check = (label, eid) => {
+      if (eid && !states[eid]) out.push({ label, value: eid });
+    };
+    check("senzorul de interior", g.indoor_sensor);
+    check("senzorul de exterior", g.outdoor_sensor);
+    for (const eid of g.ac_units || []) check("aerul condiționat", eid);
+    check("centrala", g.boiler);
+    if (g.notify_service && !notify[g.notify_service])
+      out.push({ label: "serviciul de notificări", value: `notify.${g.notify_service}` });
+    return out;
+  }
+
+  _missingText(missing) {
+    return missing.map((m) => `${m.label} <b>${esc(m.value)}</b>`).join(", ");
   }
 
   // -------------------------------------------------------------- ticker live
@@ -244,6 +276,9 @@ class ClimateFlowPanel extends HTMLElement {
     const boost = run && (run.escalated || run.event_boost);
 
     const alerts = [];
+    const missing = this._missingRefs(this._data.general || {});
+    if (missing.length)
+      alerts.push(`<div class="alert warn">⚠️ Nu mai există în Home Assistant: ${this._missingText(missing)}. Alege înlocuitorul în <b>Setări → Senzori și aparate</b>.</div>`);
     if (!enabled)
       alerts.push(`<div class="alert warn">⏸ Sistemul e <b>dezactivat</b> — nu se comandă nimic. Activează-l din comutatorul de mai sus.</div>`);
     if (l.comfort_deficit)
@@ -581,23 +616,44 @@ class ClimateFlowPanel extends HTMLElement {
 
   // ------------------------------------------------------------------- Setări
   _renderSettings() {
-    const g = this._data.general || {};
+    // Alegerile nesalvate au prioritate, ca să supraviețuiască redesenărilor periodice.
+    const g = { ...(this._data.general || {}), ...(this._generalDraft || {}) };
     const c = this._data.controls || {};
     const st = (key) => this._ctrlState(key);
     const num = (key, dflt) => { const s = st(key); return s ? s.state : dflt; };
     const on = (key, dflt) => { const s = st(key); return s ? s.state === "on" : dflt; };
     const sel = (key, dflt) => { const s = st(key); return s ? s.state : dflt; };
 
+    // O valoare salvată care lipsește din listă rămâne vizibilă și selectată. Fără ea,
+    // browserul afișează prima opțiune, iar „Salvează” o scrie peste valoarea reală.
+    const states = this._hass.states || {};
+    const sensors = this._data.temp_sensors || [];
+    const climates = this._data.climates || [];
+    const notifies = this._data.notify_services || [];
+    const keepOpt = (value, label) => `<option value="${esc(value)}" selected>⚠ ${esc(label)}</option>`;
+    const gone = (eid) => `${eid} — ${states[eid] ? "nu e în listă" : "nu mai există"}`;
+    const isClimate = (eid) => climates.some((cl) => cl.entity_id === eid);
+
     const sensorOpts = (selected) =>
-      (this._data.temp_sensors || [])
+      (selected && !sensors.some((s) => s.entity_id === selected) ? keepOpt(selected, gone(selected)) : "") +
+      sensors
         .map((s) => `<option value="${esc(s.entity_id)}" ${s.entity_id === selected ? "selected" : ""}>${esc(s.name)}</option>`)
         .join("");
-    const climateOpts = (this._data.climates || [])
-      .map((cl) => `<option value="${esc(cl.entity_id)}" ${(g.ac_units || []).includes(cl.entity_id) ? "selected" : ""}>${esc(cl.name)}</option>`)
-      .join("");
-    const boilerOpts = (this._data.climates || [])
-      .map((cl) => `<option value="${esc(cl.entity_id)}" ${cl.entity_id === g.boiler ? "selected" : ""}>${esc(cl.name)}</option>`)
-      .join("");
+    const climateOpts =
+      (g.ac_units || []).filter((eid) => !isClimate(eid)).map((eid) => keepOpt(eid, gone(eid))).join("") +
+      climates
+        .map((cl) => `<option value="${esc(cl.entity_id)}" ${(g.ac_units || []).includes(cl.entity_id) ? "selected" : ""}>${esc(cl.name)}</option>`)
+        .join("");
+    const boilerOpts =
+      (g.boiler && !isClimate(g.boiler) ? keepOpt(g.boiler, gone(g.boiler)) : "") +
+      climates
+        .map((cl) => `<option value="${esc(cl.entity_id)}" ${cl.entity_id === g.boiler ? "selected" : ""}>${esc(cl.name)}</option>`)
+        .join("");
+    const notifyKeep =
+      g.notify_service && !notifies.includes(g.notify_service)
+        ? keepOpt(g.notify_service, `notify.${g.notify_service} — nu mai există`)
+        : "";
+    const missing = this._missingRefs(g);
 
     const seasonSeg = ["summer", "winter", "auto"]
       .map((k) => `<button class="seg ${sel("season", "auto") === k ? "sel" : ""}" data-ctrl="select" data-key="season" data-val="${k}">${SEASON_LABELS[k]}</button>`)
@@ -646,22 +702,26 @@ class ClimateFlowPanel extends HTMLElement {
       senzorul de sală” e activ — pune valoarea minimă/maximă pe care o acceptă aparatele tale.</p>
 
       <h3>Senzori și aparate</h3>
+      ${missing.length ? `<div class="alert warn">⚠️ Nu mai există în Home Assistant: ${this._missingText(missing)}. Alege înlocuitorul și apasă Salvează.</div>` : ""}
       <label class="lbl">Senzor temperatură interior</label>
-      <select id="set-indoor">${sensorOpts(g.indoor_sensor)}</select>
+      <select id="set-indoor" data-gen>${sensorOpts(g.indoor_sensor)}</select>
       <label class="lbl">Senzor temperatură exterior</label>
-      <select id="set-outdoor">${sensorOpts(g.outdoor_sensor)}</select>
+      <select id="set-outdoor" data-gen>${sensorOpts(g.outdoor_sensor)}</select>
       <label class="lbl">Aere condiționate (selectează mai multe)</label>
-      <select id="set-acs" multiple size="5">${climateOpts}</select>
+      <select id="set-acs" data-gen multiple size="5">${climateOpts}</select>
       <label class="lbl">Centrală termică (opțional)</label>
-      <select id="set-boiler"><option value="" ${!g.boiler ? "selected" : ""}>— fără centrală —</option>${boilerOpts}</select>
+      <select id="set-boiler" data-gen><option value="" ${!g.boiler ? "selected" : ""}>— fără centrală —</option>${boilerOpts}</select>
       <label class="lbl">Notificări push către (opțional)</label>
-      <select id="set-notify">
+      <select id="set-notify" data-gen>
         <option value="" ${!g.notify_service ? "selected" : ""}>— doar în interfața HA —</option>
-        ${(this._data.notify_services || [])
+        ${notifyKeep}${notifies
           .map((s) => `<option value="${esc(s)}" ${s === g.notify_service ? "selected" : ""}>notify.${esc(s)}</option>`)
           .join("")}
       </select>
-      <div class="actions"><button class="btn primary" data-act="save-general">💾 Salvează senzorii/aparatele</button></div>
+      <div class="actions">
+        <button class="btn primary" data-act="save-general">💾 Salvează senzorii/aparatele</button>
+        <span id="gen-dirty" class="muted small" ${this._generalDraft ? "" : "hidden"}>● modificări nesalvate</span>
+      </div>
       <p class="muted small">Comutatoarele și valorile numerice se aplică imediat; doar secțiunea
       „Senzori și aparate” are nevoie de Salvează (reîncarcă integrarea).</p>`;
   }
@@ -746,6 +806,24 @@ class ClimateFlowPanel extends HTMLElement {
         this._onSheetField(el);
       })
     );
+    root.querySelectorAll("[data-gen]").forEach((el) =>
+      el.addEventListener("change", () => {
+        this._generalDraft = this._readGeneral();
+        const mark = root.getElementById("gen-dirty");
+        if (mark) mark.hidden = false;
+      })
+    );
+  }
+
+  _readGeneral() {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    return {
+      indoor_sensor: $("set-indoor").value,
+      outdoor_sensor: $("set-outdoor").value,
+      ac_units: Array.from($("set-acs").selectedOptions).map((o) => o.value),
+      boiler: $("set-boiler").value || null,
+      notify_service: $("set-notify").value || null,
+    };
   }
 
   _ctrlEid(key) {
@@ -890,18 +968,14 @@ class ClimateFlowPanel extends HTMLElement {
 
       // ----------------------------------------------------------------- setări
       if (act === "save-general") {
-        const $ = (id) => this.shadowRoot.getElementById(id);
-        const acs = Array.from($("set-acs").selectedOptions).map((o) => o.value);
-        if (!acs.length) return this._toast("Alege cel puțin un aer condiționat.", true);
-        await this._ws({
-          type: "climateflow/save_general",
-          indoor_sensor: $("set-indoor").value,
-          outdoor_sensor: $("set-outdoor").value,
-          ac_units: acs,
-          boiler: $("set-boiler").value || null,
-          notify_service: $("set-notify").value || null,
-        });
-        this._toast("Setările au fost salvate.");
+        const form = this._readGeneral();
+        if (!form.ac_units.length) return this._toast("Alege cel puțin un aer condiționat.", true);
+        await this._ws({ type: "climateflow/save_general", ...form });
+        this._generalDraft = null;
+        const missing = this._missingRefs(form);
+        if (missing.length)
+          this._toast(`Salvat, dar nu mai există în Home Assistant: ${missing.map((m) => m.value).join(", ")}.`, true);
+        else this._toast("Setările au fost salvate.");
         return this._reload(true);
       }
     } catch (e) {
