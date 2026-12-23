@@ -250,6 +250,8 @@ fiecare și apasă Salvează. Până atunci nimic nu se schimbă de la sine.
 **Cum adaug o nuntă?**
 Tab-ul Program → „Evenimente unice" → completezi data/ora/ținta → Salvează. Sau
 serviciul `climateflow.add_one_off` dintr-o automatizare.
+Valorile completate rămân în formular până le salvezi, chiar dacă schimbi tab-ul.
+„Salvează programul” include și evenimentul pentru care n-ai apăsat „Adaugă”.
 
 **De ce n-a ajuns la țintă la începutul evenimentului?**
 Vezi Învățare → istoric (✗ întârziat) și benzile: dacă banda condițiilor de afară n-are

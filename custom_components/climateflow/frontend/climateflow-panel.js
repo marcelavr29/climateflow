@@ -87,6 +87,8 @@ const toMin = (hhmm) => {
   return (h || 0) * 60 + (m || 0);
 };
 
+const ONEOFF_EMPTY = { date: "", start: "16:00", end: "20:00", name: "", target: "" };
+
 class ClimateFlowPanel extends HTMLElement {
   constructor() {
     super();
@@ -101,6 +103,7 @@ class ClimateFlowPanel extends HTMLElement {
     this._sheet = null;     // {eventId} sau {new: {day, hour}} — editorul modal
     this._learnData = null;
     this._generalDraft = null;  // alegeri nesalvate din Setări → „Senzori și aparate”
+    this._oneOffDraft = null;   // eveniment unic completat, dar neadăugat încă în listă
   }
 
   set hass(hass) {
@@ -140,25 +143,36 @@ class ClimateFlowPanel extends HTMLElement {
   async _reload(silent) {
     try {
       this._data = await this._ws({ type: "climateflow/get" });
-      if (!silent || !this._dirty) {
+      // Cât timp fereastra evenimentului e deschisă, lista rămâne pe loc: editarea merge
+      // după poziția în listă.
+      if (!silent || (!this._dirty && !this._sheet)) {
         this._events = JSON.parse(JSON.stringify(this._data.events || []));
         this._oneOffs = JSON.parse(JSON.stringify(this._data.one_offs || []));
         if (!silent) this._dirty = false;
       }
       this._error = null;
-      // O redesenare peste un câmp activ din Setări ar închide lista deschisă sau ar
+      // O redesenare peste un formular în lucru ar închide lista deschisă sau ar
       // șterge ce se tastează; datele noi apar la următoarea redesenare.
-      if (silent && this._editingSettings()) return;
+      if (silent && this._editing()) return;
       this._render();
     } catch (e) {
+      // O întrerupere trecătoare nu are voie să șteargă formularul în lucru.
+      if (silent && this._editing()) return;
       this._error = (e && e.message) || "Eroare";
       this._render();
     }
   }
 
-  _editingSettings() {
-    if (this._tab !== "setari") return false;
+  _editing() {
     const el = this.shadowRoot.activeElement;
+    if (this._tab === "program") {
+      if (this._sheet) return true;
+      const inputs = Array.from(this.shadowRoot.querySelectorAll("[data-oneoff]"));
+      if (!inputs.length) return false; // formularul nu e pe ecran (se vede o eroare)
+      // O dată completată pe jumătate nu se poate citi din câmp, deci nici reface.
+      return !!this._oneOffDraft || inputs.includes(el) || inputs.some((i) => i.validity.badInput);
+    }
+    if (this._tab !== "setari") return false;
     return !!el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type === "number"));
   }
 
@@ -455,6 +469,7 @@ class ClimateFlowPanel extends HTMLElement {
         </div>`
       )
       .join("") || `<div class="muted">Niciun eveniment unic.</div>`;
+    const oo = this._oneOffDraft || ONEOFF_EMPTY;
 
     return `
       <p class="muted">Programul e <b>preinstalat</b> și rulează singur. Aici doar îl vezi și,
@@ -472,11 +487,11 @@ class ClimateFlowPanel extends HTMLElement {
       <h3>Evenimente unice <span class="muted small">(nunți, ocazii)</span></h3>
       ${oneOffs}
       <div class="oneoff-add">
-        <input id="oo-date" type="date"/>
-        <input id="oo-start" type="time" value="16:00"/>
-        <input id="oo-end" type="time" value="20:00"/>
-        <input id="oo-name" type="text" placeholder="Nume (ex. Nuntă)"/>
-        <input id="oo-target" type="number" step="0.5" min="15" max="28" placeholder="°C" class="num"/>
+        <input id="oo-date" type="date" data-oneoff value="${esc(oo.date)}"/>
+        <input id="oo-start" type="time" data-oneoff value="${esc(oo.start)}"/>
+        <input id="oo-end" type="time" data-oneoff value="${esc(oo.end)}"/>
+        <input id="oo-name" type="text" data-oneoff value="${esc(oo.name)}" placeholder="Nume (ex. Nuntă)"/>
+        <input id="oo-target" type="number" data-oneoff value="${esc(oo.target)}" step="0.5" min="15" max="28" placeholder="°C" class="num"/>
         <button class="btn" data-act="add-oneoff">➕ Adaugă</button>
       </div>
 
@@ -806,6 +821,15 @@ class ClimateFlowPanel extends HTMLElement {
         this._onSheetField(el);
       })
     );
+    root.querySelectorAll("[data-oneoff]").forEach((el) =>
+      ["input", "change"].forEach((type) =>
+        el.addEventListener(type, () => {
+          const draft = this._readOneOff();
+          const touched = Object.keys(ONEOFF_EMPTY).some((k) => draft[k] !== ONEOFF_EMPTY[k]);
+          this._oneOffDraft = touched ? draft : null;
+        })
+      )
+    );
     root.querySelectorAll("[data-gen]").forEach((el) =>
       el.addEventListener("change", () => {
         this._generalDraft = this._readGeneral();
@@ -813,6 +837,44 @@ class ClimateFlowPanel extends HTMLElement {
         if (mark) mark.hidden = false;
       })
     );
+  }
+
+  _readOneOff() {
+    const val = (id) => this.shadowRoot.getElementById(id).value;
+    return {
+      date: val("oo-date"),
+      start: val("oo-start"),
+      end: val("oo-end"),
+      name: val("oo-name"),
+      target: val("oo-target"),
+    };
+  }
+
+  // Mută evenimentul completat în listă. Întoarce false (cu mesaj) dacă nu e valid.
+  _commitOneOff() {
+    const f = this._readOneOff();
+    const start = f.start || ONEOFF_EMPTY.start;
+    const end = f.end || ONEOFF_EMPTY.end;
+    if (!f.date) {
+      this._toast("Alege data evenimentului unic.", true);
+      return false;
+    }
+    if (end <= start) {
+      this._toast("Ora de sfârșit trebuie să fie după cea de început.", true);
+      return false;
+    }
+    this._oneOffs.push({
+      id: genId(),
+      name: f.name || "Eveniment unic",
+      date: f.date,
+      start,
+      end,
+      target: f.target === "" ? null : parseFloat(f.target),
+    });
+    this._oneOffDraft = null;
+    this._dirty = true;
+    this._render();
+    return true;
   }
 
   _readGeneral() {
@@ -934,21 +996,8 @@ class ClimateFlowPanel extends HTMLElement {
         return this._render();
       }
       if (act === "add-oneoff") {
-        const $ = (id) => this.shadowRoot.getElementById(id);
-        if (!$("oo-date").value) return this._toast("Alege data.", true);
-        const targetRaw = $("oo-target").value;
-        if (($("oo-end").value || "20:00") <= ($("oo-start").value || "16:00"))
-          return this._toast("Ora de sfârșit trebuie să fie după cea de început.", true);
-        this._oneOffs.push({
-          id: genId(),
-          name: $("oo-name").value || "Eveniment unic",
-          date: $("oo-date").value,
-          start: $("oo-start").value || "16:00",
-          end: $("oo-end").value || "20:00",
-          target: targetRaw === "" ? null : parseFloat(targetRaw),
-        });
-        this._dirty = true;
-        return this._render();
+        this._commitOneOff();
+        return;
       }
       if (act === "del-oneoff") {
         this._oneOffs.splice(+d.i, 1);
@@ -956,6 +1005,9 @@ class ClimateFlowPanel extends HTMLElement {
         return this._render();
       }
       if (act === "save-events") {
+        // Un eveniment unic completat, dar fără „Adaugă”, se salvează și el.
+        const d1 = this._oneOffDraft;
+        if (d1 && (d1.date || d1.name || d1.target) && !this._commitOneOff()) return;
         await this._ws({
           type: "climateflow/save_events",
           events: this._events,
@@ -963,7 +1015,7 @@ class ClimateFlowPanel extends HTMLElement {
         });
         this._dirty = false;
         this._toast("Programul a fost salvat.");
-        return this._reload(true);
+        return this._reload(false);
       }
 
       // ----------------------------------------------------------------- setări
