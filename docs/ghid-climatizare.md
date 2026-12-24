@@ -258,3 +258,15 @@ Vezi Învățare → istoric (✗ întârziat) și benzile: dacă banda condiți
 încă eșantioane, s-a folosit rata implicită — care poate fi optimistă. Crește „Avansul
 maxim" sau ajustează „Rata implicită încălzire" în jos; după câteva evenimente sistemul
 se calibrează singur.
+„Avansul maxim" merge până la 1440 de minute (24 h): pe frig, centrala singură are nevoie
+de circa 10 ore ca să urce sala de la 18° la 21.5°.
+
+**O bandă arată 0.1 °C/h și aerele pornesc la un sfert de oră după centrală — de ce?**
+Banda a învățat dintr-o rulare în care centrala n-a încălzit de fapt (de exemplu
+termostatul cerea căldură, dar pompa nu mergea). Cu rata la podea, planul spune de fiecare
+dată că centrala nu ajunge, aerele intră după 15 minute, iar centrala nu mai apucă să fie
+măsurată singură — banda nu se mai corectează de la sine. Se corectează manual, cu comanda
+websocket `climateflow/set_rate` (`mode`: `heat_boiler`, `band`: de exemplu `b2`, `rate`:
+°C/h; fără `rate`, banda e ștearsă și se folosește banda vecină). De la v0.10.3, o
+escaladare făcută înainte ca sala să fi avut timp să răspundă (în timpul mort al centralei)
+nu mai e învățată ca „centrală lentă".

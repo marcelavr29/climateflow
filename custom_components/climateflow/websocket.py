@@ -14,7 +14,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
-from . import schedule
+from . import schedule, thermal
 from .const import (
     CONF_AC_UNITS,
     CONF_BOILER,
@@ -24,6 +24,9 @@ from .const import (
     CONF_ONE_OFFS,
     CONF_OUTDOOR_SENSOR,
     DOMAIN,
+    MODE_COOL,
+    MODE_HEAT_BOILER,
+    MODE_HEAT_BOOST,
     VAL_BOILER_SETBACK,
     VAL_BOILER_SETBACK_ON,
     VAL_ENABLED,
@@ -61,6 +64,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_boost_now)
     websocket_api.async_register_command(hass, ws_stop)
     websocket_api.async_register_command(hass, ws_history)
+    websocket_api.async_register_command(hass, ws_set_rate)
 
 
 def _entry(hass: HomeAssistant) -> ConfigEntry | None:
@@ -284,3 +288,36 @@ def ws_history(
         connection.send_error(msg["id"], "not_found", "ClimateFlow nu e configurat")
         return
     connection.send_result(msg["id"], entry.runtime_data.history())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "climateflow/set_rate",
+        vol.Required("mode"): vol.In([MODE_COOL, MODE_HEAT_BOILER, MODE_HEAT_BOOST]),
+        vol.Required("band"): str,
+        # None = șterge rata benzii (se folosește banda vecină / rata implicită).
+        vol.Optional("rate"): vol.Any(
+            None,
+            vol.All(
+                vol.Coerce(float),
+                vol.Range(min=thermal.MIN_LEARN_RATE, max=thermal.MAX_SANE_RATE),
+            ),
+        ),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_rate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Corecție manuală a unei rate învățate (bandă blocată după o defecțiune)."""
+    entry = _entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "ClimateFlow nu e configurat")
+        return
+    try:
+        await entry.runtime_data.async_set_rate(msg["mode"], msg["band"], msg.get("rate"))
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    connection.send_result(msg["id"], {"ok": True, "rates": entry.runtime_data.history()["rates"]})

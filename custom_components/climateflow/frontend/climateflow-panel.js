@@ -703,7 +703,7 @@ class ClimateFlowPanel extends HTMLElement {
 
       <div class="row2">
         ${numField("target", "Țintă temperatură", 15, 28, 0.5, 22, "°C")}
-        ${numField("max_lead", "Avans maxim pornire", 30, 360, 10, 180, "min")}
+        ${numField("max_lead", "Avans maxim pornire", 30, 1440, 10, 180, "min")}
         ${numField("tolerance", "Toleranță confort", 0.2, 2, 0.1, 0.7, "°C")}
         ${numField("overshoot", "Supra-țintă precondiționare", 0, 2, 0.1, 0.5, "°C")}
         ${numField("rate_heat", "Rată implicită încălzire", 0.2, 10, 0.1, 1.5, "°C/h")}

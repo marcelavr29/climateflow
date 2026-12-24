@@ -63,7 +63,8 @@ _NUMBERS = [
         value_key=VAL_MAX_LEAD,
         name="Avans maxim pornire",
         minimum=30,
-        maximum=360,
+        # Până la 24 h: pe frig centrala singură are nevoie de ~10 h de la 18° la 21.5°.
+        maximum=1440,
         step=10,
         default=DEFAULT_MAX_LEAD_MIN,
         icon="mdi:clock-fast",

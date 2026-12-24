@@ -987,6 +987,27 @@ class ClimateFlowCoordinator(DataUpdateCoordinator):
             rates = thermal.update_rate(rates, mode, band, plan_rate)
         self._rates = thermal.update_rate(rates, mode, band, rate, alpha)
 
+    async def async_set_rate(self, mode: str, band: str, rate: float | None) -> None:
+        """Corecție manuală a unei rate învățate; `None` șterge banda (revine la banda
+        vecină / rata implicită).
+
+        Pentru o bandă care a învățat dintr-o defecțiune (ex. termostatul cerea căldură,
+        dar pompa nu mergea) și nu se mai poate corecta singură: cu rata la podea,
+        aerele pornesc de fiecare dată înainte ca centrala să apuce să fie măsurată.
+        """
+        if band not in thermal.band_keys(mode):
+            raise ValueError(f"bandă necunoscută pentru {mode}: {band}")
+        rates = {m: dict(bands) for m, bands in self._rates.items()}
+        before = (rates.get(mode) or {}).get(band)
+        if rate is None:
+            rates.get(mode, {}).pop(band, None)
+        else:
+            rates.setdefault(mode, {})[band] = float(rate)
+        self._rates = rates
+        _LOGGER.info("Rată corectată manual: %s/%s %s → %s", mode, band, before, rate)
+        await self._save_learning()
+        self.recompute()
+
     def _late_alpha(self, mode: str, band: str, rate: float, plan_rate: float) -> float:
         """Pasul de învățare pentru o rulare în care centrala NU a ajuns la timp: dacă
         rata măsurată e sub cea cu care planificăm, corecția e rapidă (altfel următoarea
@@ -1062,6 +1083,13 @@ class ClimateFlowCoordinator(DataUpdateCoordinator):
         if active.get("tainted") or start is None or outdoor is None:
             return
         if minutes < thermal.MIN_SAMPLE_MINUTES:
+            return
+        plan_lag = _num(active["plan"].get("lag"), 0.0)
+        if "lag_at" not in active and minutes < plan_lag + thermal.MIN_SAMPLE_MINUTES:
+            # Sala n-a avut când să răspundă: suntem încă în timpul mort învățat (+ fereastra
+            # minimă de măsură). „Fără progres" aici nu spune nimic despre rata centralei.
+            # Învățat, ducea banda la podea (0.1 °C/h), iar de acolo fiecare rulare escalada
+            # după 15 minute și reconfirma podeaua — banda rămânea blocată.
             return
         seg_start, seg_minutes = start, minutes
         lag_at = active.get("lag_at")

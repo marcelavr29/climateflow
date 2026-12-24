@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from thermal import (  # noqa: E402
     EMA_ALPHA,
     band_key,
+    band_keys,
     effective_rate,
     lead_minutes,
     observed_rate,
@@ -27,6 +28,12 @@ def test_band_edges_heat():
     assert band_key(0.0, "heat_boiler") == "b2"
     assert band_key(9.9, "heat_boiler") == "b3"
     assert band_key(25.0, "heat_boiler") == "b4"
+
+
+def test_band_keys_per_mode():
+    assert band_keys("heat_boiler") == ["b0", "b1", "b2", "b3", "b4"]
+    assert band_keys("heat_boiler_boost") == ["b0", "b1", "b2", "b3", "b4"]
+    assert band_keys("cool") == ["c0", "c1", "c2", "c3"]
 
 
 def test_band_edges_cool():

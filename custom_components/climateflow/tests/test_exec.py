@@ -1106,6 +1106,77 @@ def test_learned_lag_extends_lead_and_delays_escalation():
     asyncio.run(main())
 
 
+def test_escalation_inside_dead_time_does_not_poison_boiler_rate():
+    """Incidentul din 24 dec 2026: escaladare după 16 minute, cu sala încă în timpul mort
+    al centralei (35 min) → „17.9 → 17.8°" era învățat ca 0.1 °C/h, iar banda rămânea
+    blocată acolo (fiecare rulare următoare escalada la fel de devreme)."""
+    async def main():
+        hass = FakeHass()
+        c = make_coordinator(hass, indoor=19.0, outdoor=4.0)
+        c._rates = {MODE_HEAT_BOILER: {"b2": 0.4}}
+        c._lags = {MODE_HEAT_BOILER: 35.0}
+        # Avansul necesar (35 + 3°/0.4 × 69 ≈ 553 min) e plafonat la 180 → start 15:00.
+        await tick(c, _at(15, 0))
+        assert c.state_name == STATE_PRECONDITIONING
+        assert c._active["plan"]["mode"] == MODE_HEAT_BOILER
+
+        # După 16 minute proiecția e sub țintă → aerele pornesc (corect: timpul nu ajunge),
+        # dar sala n-a avut când să se miște: de aici NU se învață nimic despre centrală.
+        hass.states.set("sensor.indoor", "18.9")
+        await tick(c, _at(15, 16))
+        assert c._active["escalated"] is True
+        assert c._rates[MODE_HEAT_BOILER]["b2"] == 0.4
+        assert not [s for s in c._samples if s["mode"] == MODE_HEAT_BOILER]
+
+    asyncio.run(main())
+
+
+def test_no_progress_after_dead_time_still_teaches_slow_boiler():
+    async def main():
+        hass = FakeHass()
+        c = make_coordinator(hass, indoor=19.0)
+        c._lags = {MODE_HEAT_BOILER: 25.0}
+        await tick(c, _at(15, 17))  # avans 163 min (25 inerție + 138)
+        await tick(c, _at(16, 10))
+        assert c._active["escalated"] is False
+        # 83 de minute fără nicio mișcare (mult peste inerție + fereastra minimă):
+        # proiecția cade sub țintă → escaladare, iar „aproape deloc" se învață.
+        await tick(c, _at(16, 40))
+        assert c._active["escalated"] is True
+        assert round(c._rates[MODE_HEAT_BOILER]["b3"], 2) == 0.1
+        assert c._samples[-1]["mode"] == MODE_HEAT_BOILER
+
+    asyncio.run(main())
+
+
+def test_set_rate_corrects_or_clears_a_learned_band():
+    async def main():
+        hass = FakeHass()
+        c = make_coordinator(hass, indoor=18.0, outdoor=4.0)
+        c.values[VAL_MAX_LEAD] = 1440.0
+        c._rates = {MODE_HEAT_BOILER: {"b2": 0.1, "b3": 0.6}}
+        occ = c._occurrences(_at(1, 0))[0]
+        assert c._plan(occ, _at(1, 0))["lead"] == 1440.0  # 4° la 0.1 °C/h: plafonat
+
+        await c.async_set_rate(MODE_HEAT_BOILER, "b2", 0.4)
+        assert c._rates[MODE_HEAT_BOILER] == {"b2": 0.4, "b3": 0.6}
+        assert c._plan(occ, _at(1, 0))["lead"] == 690.0  # 4° ÷ 0.4 × 60 × 1.15
+
+        # Ștearsă, banda cade pe vecina cea mai apropiată (b3).
+        await c.async_set_rate(MODE_HEAT_BOILER, "b2", None)
+        assert c._rates[MODE_HEAT_BOILER] == {"b3": 0.6}
+        assert c._plan(occ, _at(1, 0))["lead"] == 460.0
+
+        try:
+            await c.async_set_rate(MODE_HEAT_BOILER, "c1", 1.0)  # bandă de răcire
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("banda greșită trebuia refuzată")
+
+    asyncio.run(main())
+
+
 def test_escalation_uses_observed_rate_when_building_is_faster_than_planned():
     async def main():
         hass = FakeHass()

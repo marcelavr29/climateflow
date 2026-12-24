@@ -54,6 +54,11 @@ def _bands_for(mode: str) -> list[tuple[float, float, str]]:
     return BANDS_COOL if mode == MODE_COOL else BANDS_HEAT
 
 
+def band_keys(mode: str) -> list[str]:
+    """Cheile benzilor valabile pentru modul dat (în ordinea temperaturii exterioare)."""
+    return [key for _, _, key in _bands_for(mode)]
+
+
 def band_key(outdoor: float, mode: str) -> str:
     """Cheia benzii în care pică temperatura exterioară pentru modul dat."""
     for lo, hi, key in _bands_for(mode):
